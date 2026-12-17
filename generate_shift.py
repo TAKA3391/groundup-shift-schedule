@@ -88,12 +88,14 @@ FT_MAX_CONSECUTIVE_WORK_DAYS = 4
 AVOID_4_RUN_NAMES = ('宮路愛',)
 # Total（配置人数）は5〜6人。4人以下・7人以上の営業日は赤字（ユーザー確定ルール、2026-10）。
 # 2026-12に変更：有給（シフト記号「有」）の人はTotalに【数えない】。
-# 優先順位（ユーザー確定、2026-12）: 7人以上を避ける ＞ 4人以下を避ける ＞ 5連勤を避ける。
+# 優先順位（ユーザー確定、2026-12）: 7人以上 ＞ 6連勤以上 ＞ 4人以下 ＞ 5連勤（左ほど絶対に避ける）。
 MIN_DAILY_TOTAL = 5
 MAX_DAILY_TOTAL = 6
 # 出勤日の最適化で使うペナルティの重み（優先順位を反映。5連勤のペナルティは1000〜）
 PENALTY_OVER_MAX = 100000.0   # 7人以上: 絶対に避ける（1人超過ごと）
-PENALTY_UNDER_MIN = 20000.0   # 4人以下: 強く避ける（1人不足ごと）
+PENALTY_RUN6 = 50000.0        # 6連勤以上: 強く避ける（6連勤＝1×、7連勤＝2×…）
+PENALTY_UNDER_MIN = 20000.0   # 4人以下: 避ける（1人不足ごと）
+PENALTY_RUN5 = 1000.0         # 5連勤: できれば避ける（最も軽い）
 
 # 有休（paid_leave）の日にシフト表へ書き込むシフト記号。shift_codes.csv側で
 # 4.0時間（AM/PM共通）として定義済み（ユーザー確定ルール、2026-10）。
@@ -636,7 +638,10 @@ def _ft_schedule_cost(groups, biz_days, daily_counts, days_in_month, balance_ctx
     for g in groups:
         for r in _run_lengths(g['days']):
             if r > FT_MAX_CONSECUTIVE_WORK_DAYS:
-                cost += 1000.0 * (r - FT_MAX_CONSECUTIVE_WORK_DAYS) ** 2
+                if r == FT_MAX_CONSECUTIVE_WORK_DAYS + 1:
+                    cost += PENALTY_RUN5
+                else:
+                    cost += PENALTY_RUN6 * (r - FT_MAX_CONSECUTIVE_WORK_DAYS - 1)
             elif r == FT_MAX_CONSECUTIVE_WORK_DAYS and g['name'] in AVOID_4_RUN_NAMES:
                 cost += 60.0
         pairs.append(holiday_pair_count(g['days'], biz_days, days_in_month))
