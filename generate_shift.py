@@ -86,9 +86,14 @@ FT_MAX_CONSECUTIVE_WORK_DAYS = 4
 # 4連勤もできる限り避けたい常勤（ユーザー確定ルール、2026-10）。4連勤は「参考」扱いの
 # ペナルティ付きで極力避けるが、人員確保（Total5〜6人）を優先する場面では許容される。
 AVOID_4_RUN_NAMES = ('宮路愛',)
-# 有給（シフト記号「有」）の人も含めたTotalが4人以下（＝5人未満）の営業日は赤字（ユーザー確定ルール、2026-10）
+# Total（配置人数）は5〜6人。4人以下・7人以上の営業日は赤字（ユーザー確定ルール、2026-10）。
+# 2026-12に変更：有給（シフト記号「有」）の人はTotalに【数えない】。
+# 優先順位（ユーザー確定、2026-12）: 7人以上を避ける ＞ 4人以下を避ける ＞ 5連勤を避ける。
 MIN_DAILY_TOTAL = 5
 MAX_DAILY_TOTAL = 6
+# 出勤日の最適化で使うペナルティの重み（優先順位を反映。5連勤のペナルティは1000〜）
+PENALTY_OVER_MAX = 100000.0   # 7人以上: 絶対に避ける（1人超過ごと）
+PENALTY_UNDER_MIN = 20000.0   # 4人以下: 強く避ける（1人不足ごと）
 
 # 有休（paid_leave）の日にシフト表へ書き込むシフト記号。shift_codes.csv側で
 # 4.0時間（AM/PM共通）として定義済み（ユーザー確定ルール、2026-10）。
@@ -225,7 +230,7 @@ TOTAL_EXCLUDE_RULES = (
 def is_excluded_from_total(name, unit, year, month, day, code=None):
     """この人のこの日の勤務は、配置人数(Total)に数えない対象か"""
     if code == PAID_LEAVE_CODE:
-        return False
+        return True  # 有給の人はTotalに数えない（2026-12確定）。サービス提供時間内の勤務時間数の行を0にして外す
     wd = datetime.date(year, month, day).weekday()
     for rule in TOTAL_EXCLUDE_RULES:
         if (rule['unit'] == unit and name in rule['names']
@@ -244,6 +249,8 @@ def counts_toward_total(code, role, service_hours_table, total_roles):
     """
     if not code:
         return False
+    if code == PAID_LEAVE_CODE:
+        return False  # 有給は配置人数に数えない（2026-12確定）
     if role not in total_roles:
         return False
     return service_hours_table.get(code, 1.0) > 0  # 表にない記号は安全側でカウントする
@@ -645,9 +652,9 @@ def _ft_schedule_cost(groups, biz_days, daily_counts, days_in_month, balance_ctx
             counts_for_day.append(balance_ctx['other_pt'].get(d, 0) + ft_c)
         for c in counts_for_day:
             if c < MIN_DAILY_TOTAL:
-                cost += 800.0 * (MIN_DAILY_TOTAL - c)
+                cost += PENALTY_UNDER_MIN * (MIN_DAILY_TOTAL - c)
             elif c > MAX_DAILY_TOTAL:
-                cost += 300.0 * (c - MAX_DAILY_TOTAL)
+                cost += PENALTY_OVER_MAX * (c - MAX_DAILY_TOTAL)
             cost += 5.0 * (c - (MIN_DAILY_TOTAL + MAX_DAILY_TOTAL) / 2.0) ** 2
     return cost
 
@@ -1281,7 +1288,7 @@ def build_report(result, staff_master, year, month, requests):
         summary = ', '.join(f'{k}:{v}' for k, v in counts.items())
         total = result['daily_counts'].get(day, 0)
         if day in result['understaffed_days']:
-            flag = '  ⚠4人以下（有給含む）'
+            flag = '  ⚠4人以下（有給は数えない）'
         elif day in result['overstaffed_days']:
             flag = '  ⚠6人超'
         else:
