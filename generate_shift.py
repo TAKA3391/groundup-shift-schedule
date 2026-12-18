@@ -96,7 +96,7 @@ MAX_DAILY_TOTAL = 6
 PENALTY_OVER_MAX = 10000000.0   # 7人以上: 絶対に避ける（1人超過ごと）
 PENALTY_RUN6 = 1000000.0        # 6連勤以上: 強く避ける（6連勤＝1×、7連勤＝2×…）
 PENALTY_UNDER_MIN = 20000.0   # 4人以下: 避ける（1人不足ごと）
-PENALTY_RUN5 = 1000.0         # 5連勤: できれば避ける
+PENALTY_RUN5 = 19000.0
 PENALTY_MEETING = 300.0       # 定期面談日に常勤が欠席（1人ごと）: 最も軽い
 
 # 有休（paid_leave）の日にシフト表へ書き込むシフト記号。shift_codes.csv側で
@@ -701,11 +701,12 @@ def _optimize_full_time_days(groups, biz_days, daily_counts, days_in_month, bala
     cost = _ft_schedule_cost(groups, biz_days, daily_counts, days_in_month, balance_ctx)
     best_cost, best_snap = cost, snapshot()
     start_snap = snapshot()
-    steps = 20000
-    t_start, t_end = 20000.0, 0.5
-    # 乱数シードを変えて複数回探索し、いちばんコストの低い配置を採用する
-    # （1回だけだと局所解に捕まり、Total不足の日が残ることがあるため）。
-    for seed in (20261023, 1, 2, 3, 4, 5):
+    t_end = 0.5
+    # 探索の「温度・回数」と乱数シードを変えて何通りも探索し、いちばんコストの低い配置を採用する
+    # （1回だけだと局所解に捕まり、6連勤などが残ることがあるため。重みが大きいので温度は複数用意）。
+    runs_cfg = [(t, st, seed) for (t, st) in ((20000.0, 20000), (5000.0, 20000), (2000.0, 40000))
+                for seed in (20261023, 1, 2, 3, 4, 5)]
+    for t_start, steps, seed in runs_cfg:
         restore(start_snap)
         rng = random.Random(seed)
         cost = _ft_schedule_cost(groups, biz_days, daily_counts, days_in_month, balance_ctx)
